@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Infinite Runner 3D</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0a0a1a; overflow: hidden; font-family: 'Courier New', monospace; }
+  #gameCanvas { display: block; width: 100vw; height: 100vh; }
+  #ui {
+    position: fixed; top: 0; left: 0; width: 100%; pointer-events: none;
+    z-index: 10;
+  }
+  #scoreBar {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 16px 24px;
+    background: linear-gradient(to bottom, rgba(0,0,0,0.6), transparent);
+  }
+  #score, #highScore {
+    font-size: 22px; font-weight: bold; color: #fff;
+    text-shadow: 0 0 12px rgba(0,200,255,0.8);
+    letter-spacing: 2px;
+  }
+  #highScore { color: #ffd700; text-shadow: 0 0 12px rgba(255,215,0,0.8); }
+  #candyCount {
+    font-size: 18px; color: #ff88cc;
+    text-shadow: 0 0 10px rgba(255,100,200,0.8);
+  }
+
+  #overlay {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    background: rgba(0,0,10,0.85);
+    z-index: 20; transition: opacity 0.4s;
+  }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+  #gameTitle {
+    font-size: clamp(36px, 8vw, 72px); font-weight: 900; letter-spacing: 6px;
+    color: #00cfff; text-shadow: 0 0 30px rgba(0,200,255,0.9), 0 0 60px rgba(0,200,255,0.4);
+    margin-bottom: 10px; text-transform: uppercase;
+  }
+  #gameSubtitle {
+    font-size: 16px; color: #8899bb; letter-spacing: 4px;
+    margin-bottom: 50px; text-transform: uppercase;
+  }
+  #statusMsg {
+    font-size: clamp(18px, 4vw, 28px); color: #fff;
+    text-align: center; margin-bottom: 30px; letter-spacing: 2px;
+    min-height: 40px;
+  }
+  #startBtn {
+    padding: 16px 52px; font-size: 20px; font-weight: bold;
+    background: transparent; border: 2px solid #00cfff; color: #00cfff;
+    letter-spacing: 4px; text-transform: uppercase; cursor: pointer;
+    transition: all 0.25s; pointer-events: all;
+    font-family: inherit;
+  }
+  #startBtn:hover {
+    background: #00cfff; color: #000;
+    box-shadow: 0 0 30px rgba(0,200,255,0.6);
+  }
+  #finalScore {
+    font-size: 32px; color: #ffd700; margin-bottom: 12px;
+    text-shadow: 0 0 20px rgba(255,215,0,0.7);
+    min-height: 44px;
+  }
+  #controls {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 16px; z-index: 15; pointer-events: all;
+  }
+  .ctrlBtn {
+    width: 64px; height: 64px; background: rgba(0,200,255,0.15);
+    border: 1.5px solid rgba(0,200,255,0.5); color: #00cfff;
+    font-size: 24px; cursor: pointer; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    user-select: none; transition: background 0.15s;
+    touch-action: manipulation;
+  }
+  .ctrlBtn:active { background: rgba(0,200,255,0.35); }
+  #jumpBtn { width: 80px; height: 80px; font-size: 22px; border-radius: 50%; }
+  #keyHints {
+    position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%);
+    color: rgba(255,255,255,0.3); font-size: 12px; letter-spacing: 2px;
+    z-index: 15; pointer-events: none; text-align: center;
+  }
+  #speedIndicator {
+    position: fixed; top: 70px; right: 24px;
+    color: rgba(255,255,255,0.5); font-size: 13px; letter-spacing: 1px;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="ui">
+  <div id="scoreBar">
+    <div id="score">SCORE: 0</div>
+    <div id="candyCount">🍬 0</div>
+    <div id="highScore">BEST: 0</div>
+  </div>
+</div>
+<div id="speedIndicator">SPEED ▸ 1.0x</div>
+
+<div id="overlay">
+  <div id="gameTitle">RUNNER</div>
+  <div id="gameSubtitle">Infinite 3D</div>
+  <div id="finalScore"></div>
+  <div id="statusMsg">Dodge obstacles. Collect candy.</div>
+  <button id="startBtn">PLAY</button>
+</div>
+
+<div id="controls">
+  <button class="ctrlBtn" id="leftBtn">◀</button>
+  <button class="ctrlBtn" id="jumpBtn">▲<br><span style="font-size:10px">JUMP</span></button>
+  <button class="ctrlBtn" id="rightBtn">▶</button>
+</div>
+<div id="keyHints">← ↑ → / WASD &nbsp;|&nbsp; SPACE to jump</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const canvas = document.getElementById('gameCanvas');
+const overlay = document.getElementById('overlay');
+const startBtn = document.getElementById('startBtn');
+const scoreEl = document.getElementById('score');
+const highScoreEl = document.getElementById('highScore');
+const candyCountEl = document.getElementById('candyCount');
+const statusMsg = document.getElementById('statusMsg');
+const finalScoreEl = document.getElementById('finalScore');
+const speedEl = document.getElementById('speedIndicator');
+
+// ─── Three.js Setup ─────────────────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setClearColor(0x060614);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x060614, 30, 80);
+
+const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 200);
+camera.position.set(0, 5, -9);
+camera.lookAt(0, 0, 10);
+
+function resize() {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ─── Lighting ───────────────────────────────────────────────────────────────
+const ambient = new THREE.AmbientLight(0x223355, 0.8);
+scene.add(ambient);
+
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(10, 20, -10);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 0.5;
+sun.shadow.camera.far = 100;
+sun.shadow.camera.left = -20; sun.shadow.camera.right = 20;
+sun.shadow.camera.top = 20; sun.shadow.camera.bottom = -20;
+scene.add(sun);
+
+const rim = new THREE.DirectionalLight(0x4488ff, 0.5);
+rim.position.set(-5, 5, 10);
+scene.add(rim);
+
+// ─── Materials ──────────────────────────────────────────────────────────────
+const trackMat = new THREE.MeshPhongMaterial({ color: 0x1a2a4a, shininess: 40 });
+const trackEdgeMat = new THREE.MeshPhongMaterial({ color: 0x00cfff, emissive: 0x0066aa, shininess: 100 });
+const obstacleMats = [
+  new THREE.MeshPhongMaterial({ color: 0xcc3322, shininess: 60 }),
+  new THREE.MeshPhongMaterial({ color: 0x554422, shininess: 30 }),
+  new THREE.MeshPhongMaterial({ color: 0x886600, shininess: 40 }),
+];
+const candyColors = [0xff44aa, 0xff8800, 0x44eeff, 0xaaff44, 0xff44ff, 0xffff00];
+const playerMat = new THREE.MeshPhongMaterial({ color: 0x2299ff, shininess: 80 });
+const playerBodyMat = new THREE.MeshPhongMaterial({ color: 0x1166cc, shininess: 60 });
+
+// ─── Geometry helpers ────────────────────────────────────────────────────────
+function makeTile(w, h, d) {
+  return new THREE.BoxGeometry(w, h, d);
+}
+
+// ─── Track System ────────────────────────────────────────────────────────────
+const TRACK_W = 6;
+const TRACK_H = 0.3;
+const TILE_LEN = 20;
+const TILE_COUNT = 6;
+const LANE_POSITIONS = [-2, 0, 2];
+
+const tiles = [];
+const obstacles = [];
+const candies = [];
+
+function makeTileObj(zPos) {
+  const group = new THREE.Group();
+
+  const geo = makeTile(TRACK_W, TRACK_H, TILE_LEN);
+  const mesh = new THREE.Mesh(geo, trackMat);
+  mesh.receiveShadow = true;
+  group.add(mesh);
+
+  // Edge glow strips
+  for (const side of [-1, 1]) {
+    const edge = new THREE.Mesh(
+      new THREE.BoxGeometry(0.15, 0.05, TILE_LEN),
+      trackEdgeMat
+    );
+    edge.position.set(side * (TRACK_W / 2 - 0.075), TRACK_H / 2 + 0.025, 0);
+    group.add(edge);
+  }
+
+  // Grid lines
+  for (let i = -TILE_LEN / 2; i <= TILE_LEN / 2; i += 4) {
+    const line = new THREE.Mesh(
+      new THREE.BoxGeometry(TRACK_W, 0.02, 0.06),
+      new THREE.MeshPhongMaterial({ color: 0x223366, emissive: 0x001133 })
+    );
+    line.position.set(0, TRACK_H / 2 + 0.01, i);
+    group.add(line);
+  }
+
+  group.position.z = zPos;
+  scene.add(group);
+  tiles.push(group);
+  return group;
+}
+
+function spawnObstaclesOnTile(tile) {
+  const numObstacles = Math.floor(Math.random() * 2) + (Math.random() < 0.4 ? 1 : 0);
+  const usedLanes = new Set();
+
+  for (let i = 0; i < numObstacles; i++) {
+    let lane;
+    do { lane = Math.floor(Math.random() * 3); } while (usedLanes.has(lane));
+    usedLanes.add(lane);
+
+    const type = Math.floor(Math.random() * 3);
+    let geo, h;
+    if (type === 0) { geo = new THREE.BoxGeometry(0.9, 1.2, 0.9); h = 0.75; }
+    else if (type === 1) { geo = new THREE.CylinderGeometry(0.45, 0.5, 1.4, 10); h = 0.85; }
+    else { geo = new THREE.BoxGeometry(1.0, 0.6, 1.0); h = 0.45; }
+
+    const mesh = new THREE.Mesh(geo, obstacleMats[type].clone());
+    mesh.castShadow = true;
+
+    const zOffset = (Math.random() - 0.5) * (TILE_LEN - 4);
+    mesh.position.set(
+      LANE_POSITIONS[lane],
+      TRACK_H / 2 + h,
+      tile.position.z + zOffset
+    );
+    scene.add(mesh);
+    obstacles.push({ mesh, lane });
+  }
+}
+
+function spawnCandiesOnTile(tile) {
+  const lane = Math.floor(Math.random() * 3);
+  const count = Math.floor(Math.random() * 4) + 2;
+  const color = candyColors[Math.floor(Math.random() * candyColors.length)];
+  const mat = new THREE.MeshPhongMaterial({
+    color, emissive: color, emissiveIntensity: 0.4, shininess: 100
+  });
+
+  for (let i = 0; i < count; i++) {
+    const geo = new THREE.OctahedronGeometry(0.3, 0);
+    const mesh = new THREE.Mesh(geo, mat.clone());
+    mesh.castShadow = false;
+    const zOffset = -TILE_LEN / 2 + 3 + i * 3.5;
+    mesh.position.set(LANE_POSITIONS[lane], TRACK_H / 2 + 0.7, tile.position.z + zOffset);
+    scene.add(mesh);
+    candies.push({ mesh, lane, collected: false });
+  }
+}
+
+// Initialize track
+for (let i = 0; i < TILE_COUNT; i++) {
+  const tile = makeTileObj(i * TILE_LEN - TILE_LEN);
+  if (i >= 2) { spawnObstaclesOnTile(tile); spawnCandiesOnTile(tile); }
+}
+
+// ─── Starfield ───────────────────────────────────────────────────────────────
+const starGeo = new THREE.BufferGeometry();
+const starPositions = [];
+for (let i = 0; i < 800; i++) {
+  starPositions.push((Math.random() - 0.5) * 200, Math.random() * 60 + 5, (Math.random() - 0.5) * 200);
+}
+starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.15 }));
+scene.add(stars);
+
+// ─── Player ──────────────────────────────────────────────────────────────────
+const playerGroup = new THREE.Group();
+
+// Body
+const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 0.5), playerBodyMat);
+bodyMesh.position.y = 0.45;
+bodyMesh.castShadow = true;
+playerGroup.add(bodyMesh);
+
+// Head
+const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.5), playerMat);
+headMesh.position.y = 1.15;
+headMesh.castShadow = true;
+playerGroup.add(headMesh);
+
+// Arms
+for (const side of [-1, 1]) {
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.7, 0.2), playerMat);
+  arm.position.set(side * 0.45, 0.45, 0);
+  arm.castShadow = true;
+  playerGroup.add(arm);
+}
+
+// Legs
+for (const side of [-1, 1]) {
+  const leg = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.7, 0.25), playerBodyMat);
+  leg.position.set(side * 0.18, -0.2, 0);
+  leg.castShadow = true;
+  playerGroup.add(leg);
+}
+
+playerGroup.position.set(0, TRACK_H / 2 + 0.35, 0);
+scene.add(playerGroup);
+
+// ─── Game State ──────────────────────────────────────────────────────────────
+let gameState = 'menu'; // menu | playing | dead
+let score = 0;
+let highScore = 0;
+let candyCollected = 0;
+let speed = 0.18;
+let playerLane = 1;
+let targetX = 0;
+let isJumping = false;
+let jumpVel = 0;
+let playerY = TRACK_H / 2 + 0.35;
+let isChangingLane = false;
+let laneChanging = 0;
+let deathTimer = 0;
+let runAnimT = 0;
+let tileZMin = 0;
+
+const GRAVITY = -0.025;
+const JUMP_VEL = 0.28;
+const GROUND_Y = TRACK_H / 2 + 0.35;
+const LANE_X = [-2, 0, 2];
+const LANE_SPEED = 0.22;
+
+// ─── Input ───────────────────────────────────────────────────────────────────
+const keys = {};
+let swipeStart = null;
+let pendingLeft = false, pendingRight = false, pendingJump = false;
+
+window.addEventListener('keydown', e => {
+  if (keys[e.code]) return;
+  keys[e.code] = true;
+  if (gameState === 'menu' || gameState === 'dead') {
+    startGame(); return;
+  }
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA') pendingLeft = true;
+  if (e.code === 'ArrowRight' || e.code === 'KeyD') pendingRight = true;
+  if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') pendingJump = true;
+  e.preventDefault();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+document.getElementById('leftBtn').addEventListener('pointerdown', () => { if (gameState === 'playing') pendingLeft = true; });
+document.getElementById('rightBtn').addEventListener('pointerdown', () => { if (gameState === 'playing') pendingRight = true; });
+document.getElementById('jumpBtn').addEventListener('pointerdown', () => {
+  if (gameState === 'menu' || gameState === 'dead') { startGame(); return; }
+  pendingJump = true;
+});
+
+canvas.addEventListener('touchstart', e => {
+  swipeStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  if (gameState === 'menu' || gameState === 'dead') startGame();
+}, { passive: true });
+canvas.addEventListener('touchend', e => {
+  if (!swipeStart) return;
+  const dx = e.changedTouches[0].clientX - swipeStart.x;
+  const dy = e.changedTouches[0].clientY - swipeStart.y;
+  if (Math.abs(dx) > Math.abs(dy)) {
+    if (dx < -30) pendingLeft = true;
+    else if (dx > 30) pendingRight = true;
+  } else {
+    if (dy < -30) pendingJump = true;
+  }
+  swipeStart = null;
+}, { passive: true });
+
+startBtn.addEventListener('click', startGame);
+
+// ─── Game Functions ───────────────────────────────────────────────────────────
+function startGame() {
+  if (gameState === 'playing') return;
+  score = 0; candyCollected = 0; speed = 0.18;
+  playerLane = 1; targetX = 0; isJumping = false; jumpVel = 0;
+  isChangingLane = false; runAnimT = 0;
+  playerGroup.position.set(0, GROUND_Y, 0);
+  playerGroup.rotation.set(0, 0, 0);
+
+  // Clear obstacles/candies
+  for (const o of obstacles) scene.remove(o.mesh);
+  for (const c of candies) scene.remove(c.mesh);
+  obstacles.length = 0; candies.length = 0;
+
+  // Reset tiles
+  for (let i = 0; i < tiles.length; i++) {
+    tiles[i].position.z = i * TILE_LEN - TILE_LEN;
+    if (i >= 2) { spawnObstaclesOnTile(tiles[i]); spawnCandiesOnTile(tiles[i]); }
+  }
+
+  overlay.classList.add('hidden');
+  gameState = 'playing';
+  pendingLeft = pendingRight = pendingJump = false;
+}
+
+function die() {
+  gameState = 'dead';
+  if (score > highScore) highScore = score;
+  highScoreEl.textContent = 'BEST: ' + Math.floor(highScore);
+
+  finalScoreEl.textContent = 'SCORE: ' + Math.floor(score);
+  statusMsg.textContent = '💥 You crashed! Try again.';
+  startBtn.textContent = 'RETRY';
+  overlay.classList.remove('hidden');
+
+  // Death explosion particles
+  for (let i = 0; i < 12; i++) {
+    const geo = new THREE.SphereGeometry(0.15, 4, 4);
+    const mat = new THREE.MeshPhongMaterial({ color: [0xff4400, 0xffaa00, 0xff0088][i % 3] });
+    const p = new THREE.Mesh(geo, mat);
+    p.position.copy(playerGroup.position);
+    p.userData.vel = new THREE.Vector3((Math.random()-0.5)*0.3, Math.random()*0.3+0.1, (Math.random()-0.5)*0.3);
+    p.userData.life = 1.0;
+    scene.add(p);
+    setTimeout(() => scene.remove(p), 1200);
+  }
+}
+
+// ─── Main Loop ────────────────────────────────────────────────────────────────
+const clock = new THREE.Clock();
+let frameCount = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = Math.min(clock.getDelta(), 0.05);
+  frameCount++;
+
+  if (gameState !== 'playing') {
+    renderer.render(scene, camera);
+    return;
+  }
+
+  // Speed ramp
+  speed = 0.18 + Math.min(score * 0.00008, 0.28);
+  speedEl.textContent = 'SPEED ▸ ' + (1 + score * 0.0004).toFixed(1) + 'x';
+
+  // Score
+  score += speed * 40 * delta * 60;
+  scoreEl.textContent = 'SCORE: ' + Math.floor(score);
+  candyCountEl.textContent = '🍬 ' + candyCollected;
+
+  // Input
+  if (pendingLeft && !isChangingLane && playerLane > 0) {
+    playerLane--; isChangingLane = true; laneChanging = LANE_X[playerLane];
+  }
+  if (pendingRight && !isChangingLane && playerLane < 2) {
+    playerLane++; isChangingLane = true; laneChanging = LANE_X[playerLane];
+  }
+  if (pendingJump && !isJumping) {
+    isJumping = true; jumpVel = JUMP_VEL;
+  }
+  pendingLeft = pendingRight = pendingJump = false;
+
+  // Lane movement
+  if (isChangingLane) {
+    const tx = LANE_X[playerLane];
+    playerGroup.position.x += (tx - playerGroup.position.x) * 0.25;
+    if (Math.abs(playerGroup.position.x - tx) < 0.05) {
+      playerGroup.position.x = tx;
+      isChangingLane = false;
+    }
+    playerGroup.rotation.z = (tx - playerGroup.position.x) * -0.3;
+  } else {
+    playerGroup.rotation.z *= 0.85;
+  }
+
+  // Jump physics
+  if (isJumping) {
+    jumpVel += GRAVITY;
+    playerY += jumpVel;
+    if (playerY <= GROUND_Y) {
+      playerY = GROUND_Y;
+      isJumping = false; jumpVel = 0;
+    }
+    playerGroup.position.y = playerY;
+  }
+
+  // Run animation
+  runAnimT += delta * 10 * (speed / 0.18);
+  bodyMesh.rotation.x = Math.sin(runAnimT) * 0.08;
+  for (let i = 2; i < 4; i++) {
+    playerGroup.children[i].rotation.x = Math.sin(runAnimT + (i % 2 === 0 ? 0 : Math.PI)) * 0.4;
+  }
+  for (let i = 4; i < 6; i++) {
+    playerGroup.children[i].rotation.x = Math.sin(runAnimT + (i % 2 === 0 ? Math.PI : 0)) * 0.5;
+  }
+
+  // Move world (tiles, obstacles, candies)
+  const moveZ = -speed * delta * 60;
+
+  for (const tile of tiles) {
+    tile.position.z += moveZ;
+  }
+  for (const o of obstacles) {
+    o.mesh.position.z += moveZ;
+    o.mesh.rotation.y += delta * 0.5;
+  }
+  for (const c of candies) {
+    c.mesh.position.z += moveZ;
+    c.mesh.rotation.y += delta * 3;
+    c.mesh.position.y = TRACK_H / 2 + 0.7 + Math.sin(Date.now() * 0.003 + c.mesh.position.x) * 0.15;
+  }
+
+  // Tile recycling
+  const frontZ = playerGroup.position.z + TILE_LEN * 3;
+  let furthestZ = -Infinity;
+  for (const t of tiles) if (t.position.z > furthestZ) furthestZ = t.position.z;
+
+  for (const tile of tiles) {
+    if (tile.position.z < playerGroup.position.z - TILE_LEN * 1.5) {
+      const newZ = furthestZ + TILE_LEN;
+      tile.position.z = newZ;
+      furthestZ = newZ;
+
+      // Remove old obstacles/candies near this tile
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        if (obstacles[i].mesh.position.z < playerGroup.position.z - TILE_LEN) {
+          scene.remove(obstacles[i].mesh);
+          obstacles.splice(i, 1);
+        }
+      }
+      for (let i = candies.length - 1; i >= 0; i--) {
+        if (candies[i].mesh.position.z < playerGroup.position.z - TILE_LEN || candies[i].collected) {
+          if (!candies[i].collected) scene.remove(candies[i].mesh);
+          candies.splice(i, 1);
+        }
+      }
+
+      spawnObstaclesOnTile(tile);
+      spawnCandiesOnTile(tile);
+    }
+  }
+
+  // ─── Collision Detection ─────────────────────────────────────────────────
+  const px = playerGroup.position.x;
+  const pz = playerGroup.position.z;
+  const py = playerGroup.position.y;
+
+  // Obstacles
+  for (const o of obstacles) {
+    const dx = Math.abs(o.mesh.position.x - px);
+    const dz = Math.abs(o.mesh.position.z - pz);
+    const dy = o.mesh.position.y - py;
+
+    if (dx < 0.7 && dz < 1.1 && dy < 1.6 && dy > -0.5) {
+      die(); return;
+    }
+  }
+
+  // Candies
+  for (const c of candies) {
+    if (c.collected) continue;
+    const dx = Math.abs(c.mesh.position.x - px);
+    const dz = Math.abs(c.mesh.position.z - pz);
+    const dy = Math.abs(c.mesh.position.y - py);
+
+    if (dx < 0.7 && dz < 1.0 && dy < 1.0) {
+      c.collected = true;
+      scene.remove(c.mesh);
+      candyCollected++;
+      score += 100;
+    }
+  }
+
+  // Fall off
+  if (playerGroup.position.y < -5) { die(); return; }
+
+  // Camera follow
+  camera.position.x += (playerGroup.position.x * 0.3 - camera.position.x) * 0.1;
+  camera.position.z = playerGroup.position.z - 9;
+  camera.position.y = playerGroup.position.y + 5;
+  camera.lookAt(playerGroup.position.x * 0.3, playerGroup.position.y + 1, playerGroup.position.z + 10);
+
+  renderer.render(scene, camera);
+}
+
+animate();
+</script>
+</body>
+</html>
